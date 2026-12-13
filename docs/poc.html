@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Privacy-first: the browser itself blocks every network request from this page. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>PDF Workbench — PoC</title>
+<style>
+  :root {
+    --bg: #f4f4f1; --panel: #fff; --ink: #1c1d1f; --muted: #6b6e76; --line: #e0e0da;
+    --accent: #2f5bea; --accent-soft: #e8edfd; --danger: #c93a3a; --ok: #1f8a5b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141517; --panel: #1d1f23; --ink: #ececec; --muted: #9a9da6; --line: #30333a;
+      --accent: #6c8cff; --accent-soft: #252d48; --danger: #ef6b6b; --ok: #4cc38a;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  button, input { font: inherit; color: inherit; }
+  button { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  .badge { color: var(--ok); border: 1px solid currentColor; border-radius: 99px; padding: 2px 10px; font-size: 12px; }
+  .poc { color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+
+  .app { flex: 1; display: flex; min-height: 0; }
+  aside { width: 240px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); padding: 14px; overflow: auto; }
+  aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
+  .file { border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; cursor: grab; }
+  .file b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file span { color: var(--muted); font-size: 12px; }
+  .file button { float: right; padding: 0 7px; margin-left: 4px; }
+  .add { width: 100%; border-style: dashed; }
+  .hint { color: var(--muted); font-size: 12px; }
+
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .toolbar input { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 150px; }
+  .grid { flex: 1; overflow: auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; }
+  .page { position: relative; background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 8px; cursor: grab; user-select: none; }
+  .page.selected { border-color: var(--accent); background: var(--accent-soft); }
+  .page.dragging { opacity: .35; }
+  .page.drop-before::before, .page.drop-after::after { content: ""; position: absolute; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--accent); }
+  .page.drop-before::before { left: -11px; }
+  .page.drop-after::after { right: -11px; }
+  .page svg { display: block; width: 100%; border: 1px solid #ddd; }
+  .meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .meta .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .page .tools { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; opacity: 0; }
+  .page:hover .tools, .page:focus-within .tools { opacity: 1; }
+  .tools button { padding: 2px 7px; font-size: 12px; background: #fff; color: #222; }
+  .tag { position: absolute; top: 12px; left: 12px; font-size: 11px; padding: 1px 6px; border-radius: 4px; color: #fff; }
+
+  .empty { grid-column: 1 / -1; border: 2px dashed var(--line); border-radius: 14px; padding: 48px 20px; text-align: center; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; max-width: 760px; margin: 24px auto 0; text-align: left; }
+  .features div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .features p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 18px; max-height: 94vh; max-width: 94vw; }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog h3 { margin: 0 0 4px; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
+  .editor { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+  .canvas { width: min(440px, 80vw, 50vh); align-self: flex-start; }
+  .canvas svg { display: block; width: 100%; cursor: crosshair; touch-action: none; border: 1px solid #ccc; user-select: none; }
+  .textlayer { width: 270px; }
+  .textlayer pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 50vh; overflow: auto; }
+  .order { display: flex; flex-wrap: wrap; gap: 8px; max-width: 620px; max-height: 50vh; overflow: auto; margin-top: 12px; }
+  .order figure { margin: 0; width: 88px; font-size: 11px; text-align: center; color: var(--muted); }
+  .order svg { width: 100%; border: 1px solid #ccc; }
+
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 8px; z-index: 10; }
+  @media (max-width: 720px) { .app { flex-direction: column; } aside { width: 100%; max-height: 200px; border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>▤ PDF Workbench</h1>
+  <span class="badge">🔒 Local only · 0 bytes uploaded</span>
+  <span class="poc">Proof of concept — uses built-in sample documents, not real PDFs</span>
+  <span class="spacer"></span>
+  <button id="undo" disabled>↶ Undo</button>
+  <button id="export" class="primary" disabled>Export merged PDF</button>
+</header>
+
+<div class="app">
+  <aside>
+    <h2>Source files</h2>
+    <div id="files"></div>
+    <button class="add" id="add">+ Add sample PDF</button>
+    <p class="hint">Drag a file card onto another, or use ↑, to change merge order.</p>
+  </aside>
+
+  <main>
+    <div class="toolbar">
+      <button id="all">Select all</button>
+      <button id="none">Clear</button>
+      <label for="range" class="hint">Pages</label>
+      <input id="range" placeholder="e.g. 1-3, 5">
+      <button id="extract" disabled>⤓ Extract selected</button>
+      <button id="redact" disabled>■ Redact page</button>
+      <button id="del" disabled>Remove</button>
+      <span class="spacer"></span>
+      <span class="hint" id="count"></span>
+    </div>
+    <div class="grid" id="grid"></div>
+  </main>
+</div>
+
+<dialog id="editor">
+  <h3 id="edTitle">Redact</h3>
+  <div class="hint">Drag on the page to draw boxes. Click a pending box to remove it.</div>
+  <div class="editor">
+    <div class="canvas" id="canvas"></div>
+    <div class="textlayer">
+      <b>Text layer</b>
+      <div class="hint">What search or copy-paste can still read.</div>
+      <pre id="text"></pre>
+    </div>
+  </div>
+  <div class="row">
+    <button id="edClose">Close</button>
+    <button id="apply" class="danger" disabled>Apply permanently</button>
+  </div>
+</dialog>
+
+<dialog id="confirm">
+  <h3>Apply redactions permanently?</h3>
+  <p id="confirmText"></p>
+  <div class="row">
+    <button id="no">Cancel</button>
+    <button id="yes" class="danger">Destroy content</button>
+  </div>
+</dialog>
+
+<dialog id="preview">
+  <h3 id="pvTitle"></h3>
+  <div class="hint" id="pvInfo"></div>
+  <div class="order" id="pvPages"></div>
+  <div class="row">
+    <button id="pvClose">Back</button>
+    <button id="pvSave" class="primary">Save PDF</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// ---------- Sample documents (stand-ins for real PDFs) ----------
+const SAMPLES = [
+  { name: 'Employment-Contract.pdf', color: '#2f5bea', titles: ['Employment Agreement', 'Compensation', 'Confidentiality', 'Signatures'],
+    lines: ['Employee: Jane Example', 'National ID: 0000-1111-2222', 'Monthly salary: USD 4,500', 'Home: 12 Sample Street, Testville'] },
+  { name: 'Invoice-0042.pdf', color: '#d9822b', titles: ['Invoice #0042', 'Payment Details'],
+    lines: ['Bill to: Acme Sample Co.', 'Account: 9999-0000-1234', 'Amount due: USD 1,280', 'Contact: billing@example.com'] },
+  { name: 'Quarterly-Report.pdf', color: '#1f8a5b', titles: ['Q3 Report', 'Highlights', 'Revenue', 'Risks', 'Outlook'],
+    lines: ['Prepared by: John Placeholder', 'Internal code: ORCHID-7', 'Revenue grew against plan', 'Do not distribute outside team'] },
+];
+
+let files = [], pages = [], selected = new Set(), history = [], nextId = 1, sampleIndex = 0, anchor = null;
+let editing = null, pending = [];
+
+// A page is a list of positioned words, so redaction can really delete them.
+function makeWords(title, lines, n) {
+  const words = [];
+  const put = (text, y, size, x = 50) => {
+    for (const t of text.split(' ')) {
+      const w = t.length * size * 0.55;
+      if (x + w > 550) { x = 50; y += size * 1.7; }
+      words.push({ t, x, y, w, size });
+      x += w + size * 0.45;
+    }
+  };
+  put(title, 90, 34);
+  lines.forEach((l, i) => put(l, 160 + i * 44, 21));
+  put('This is placeholder text for the sample page.', 390, 17);
+  put('Every name and number here is made up.', 425, 17);
+  put(`Page ${n}`, 750, 15, 270);
+  return words;
+}
+
+function addSample() {
+  const s = SAMPLES[sampleIndex % SAMPLES.length];
+  const copy = Math.floor(sampleIndex / SAMPLES.length);
+  sampleIndex++;
+  snapshot();
+  const file = { id: nextId++, name: copy ? s.name.replace('.pdf', ` (${copy + 1}).pdf`) : s.name, color: s.color };
+  files.push(file);
+  s.titles.forEach((title, i) => pages.push({
+    id: nextId++, file: file.id, num: i + 1, words: makeWords(title, s.lines, i + 1), boxes: [],
+  }));
+  render();
+}
+
+// ---------- State helpers ----------
+function snapshot() {
+  history.push(JSON.stringify({ files, pages }));
+  if (history.length > 50) history.shift();
+}
+function undo() {
+  if (!history.length) return;
+  ({ files, pages } = JSON.parse(history.pop()));
+  selected.clear();
+  render();
+}
+const fileOf = p => files.find(f => f.id === p.file);
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.hidden = true, 3000);
+}
+
+// ---------- Rendering ----------
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function pageSVG(p, extra = '') {
+  return `<svg viewBox="0 0 600 800" xmlns="http://www.w3.org/2000/svg">
+    <rect width="600" height="800" fill="#fff"/>
+    ${p.words.map(w => `<text x="${w.x}" y="${w.y}" font-size="${w.size}" font-family="Consolas,monospace" textLength="${w.w}" lengthAdjust="spacingAndGlyphs" fill="#222">${esc(w.t)}</text>`).join('')}
+    ${p.boxes.map(b => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#000"/>`).join('')}
+    ${extra}
+  </svg>`;
+}
+
+function render() {
+  const has = pages.length > 0;
+  $('files').innerHTML = files.map((f, i) => {
+    const n = pages.filter(p => p.file === f.id).length;
+    return `<div class="file" style="--c:${f.color}" draggable="true" data-file="${f.id}">
+      <button data-rm="${f.id}" aria-label="Remove file">✕</button>
+      <button data-up="${f.id}" aria-label="Move file up" ${i ? '' : 'disabled'}>↑</button>
+      <b title="${f.name}">${f.name}</b><span>${n} page${n === 1 ? '' : 's'}</span></div>`;
+  }).join('') || '<p class="hint">No files yet.</p>';
+
+  $('grid').innerHTML = has ? pages.map((p, i) => {
+    const f = fileOf(p);
+    return `<div class="page ${selected.has(p.id) ? 'selected' : ''}" style="--c:${f.color}" draggable="true" tabindex="0" data-id="${p.id}"
+        aria-label="Position ${i + 1}, ${f.name} page ${p.num}" aria-selected="${selected.has(p.id)}">
+      ${p.boxes.length ? '<span class="tag" style="background:#000">redacted</span>' : ''}
+      <span class="tools">
+        <button data-act="redact" title="Redact">■</button>
+        <button data-act="remove" title="Remove page">✕</button>
+      </span>
+      ${pageSVG(p)}
+      <div class="meta"><b>${i + 1}</b><span class="dot"></span><span class="name">${f.name} · p${p.num}</span></div>
+    </div>`;
+  }).join('') : `<div class="empty">
+      <h2>Your files never leave this device</h2>
+      <p class="hint">Everything runs in the browser. No account, no upload, no tracking.</p>
+      <button class="primary" data-act="demo">Load sample documents</button>
+      <div class="features">
+        <div><b>⧉ Merge</b><p>Combine several PDFs into one, in the order you choose.</p></div>
+        <div><b>⇄ Reorder</b><p>Drag pages into place, even across files.</p></div>
+        <div><b>⤓ Extract</b><p>Pick pages or type a range and save only those.</p></div>
+        <div><b>■ Redact</b><p>Black-box content and delete what is underneath.</p></div>
+      </div>
+    </div>`;
+
+  $('count').textContent = has ? `${pages.length} pages · ${selected.size} selected` : '';
+  $('extract').disabled = $('del').disabled = !selected.size;
+  $('redact').disabled = selected.size !== 1;
+  $('export').disabled = $('all').disabled = !has;
+  $('none').disabled = !selected.size;
+  $('undo').disabled = !history.length;
+}
+
+// ---------- Selection, removal, range ----------
+function select(id, e) {
+  const i = pages.findIndex(p => p.id === id);
+  const a = pages.findIndex(p => p.id === anchor);
+  if (e.shiftKey && a >= 0) {
+    pages.slice(Math.min(a, i), Math.max(a, i) + 1).forEach(p => selected.add(p.id));
+  } else {
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    anchor = id;
+  }
+  render();
+}
+
+function removePages(ids) {
+  snapshot();
+  pages = pages.filter(p => !ids.has(p.id));
+  files = files.filter(f => pages.some(p => p.file === f.id));
+  selected.clear();
+  render();
+}
+
+function parseRange(text) {
+  const out = new Set();
+  for (const part of text.split(',').map(s => s.trim()).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+    if (!m) return null;
+    const a = +m[1], b = +(m[2] || m[1]);
+    if (a < 1 || b > pages.length || a > b) return null;
+    for (let n = a; n <= b; n++) out.add(pages[n - 1].id);
+  }
+  return out;
+}
+
+// ---------- Drag and drop ----------
+let drag = null;
+
+$('grid').addEventListener('dragstart', e => {
+  const el = e.target.closest('.page');
+  if (!el) return;
+  const id = +el.dataset.id;
+  drag = { ids: selected.has(id) ? new Set(selected) : new Set([id]) };
+  e.dataTransfer.setData('text/plain', String(id));
+  setTimeout(() => document.querySelectorAll('.page').forEach(n => drag && n.classList.toggle('dragging', drag.ids.has(+n.dataset.id))));
+});
+const clearMarks = () => document.querySelectorAll('.drop-before,.drop-after').forEach(n => n.classList.remove('drop-before', 'drop-after'));
+$('grid').addEventListener('dragover', e => {
+  e.preventDefault();
+  clearMarks();
+  const el = e.target.closest('.page');
+  if (!el || !drag?.ids) return;
+  const r = el.getBoundingClientRect();
+  el.classList.add(e.clientX < r.left + r.width / 2 ? 'drop-before' : 'drop-after');
+});
+$('grid').addEventListener('drop', e => {
+  e.preventDefault();
+  if (e.dataTransfer.files.length) return toast('This PoC does not read real PDFs yet. Use "Add sample PDF".');
+  const el = e.target.closest('.page');
+  if (!el || !drag?.ids) return;
+  const target = +el.dataset.id;
+  if (drag.ids.has(target)) return;
+  const after = el.classList.contains('drop-after');
+  snapshot();
+  const moving = pages.filter(p => drag.ids.has(p.id));
+  pages = pages.filter(p => !drag.ids.has(p.id));
+  pages.splice(pages.findIndex(p => p.id === target) + (after ? 1 : 0), 0, ...moving);
+  drag = null;
+  render();
+});
+document.addEventListener('dragend', () => { drag = null; clearMarks(); document.querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging')); });
+// Stop the browser from opening a real file dropped outside the grid.
+['dragover', 'drop'].forEach(t => window.addEventListener(t, e => e.preventDefault()));
+
+// Changing file order regroups the pages file by file.
+function moveFile(id, toIndex) {
+  const from = files.findIndex(f => f.id === id);
+  if (from < 0 || from === toIndex) return;
+  snapshot();
+  files.splice(toIndex, 0, files.splice(from, 1)[0]);
+  pages = files.flatMap(f => pages.filter(p => p.file === f.id));
+  render();
+}
+$('files').addEventListener('dragstart', e => {
+  const el = e.target.closest('.file');
+  if (!el) return;
+  drag = { file: +el.dataset.file };
+  e.dataTransfer.setData('text/plain', el.dataset.file);
+});
+$('files').addEventListener('dragover', e => e.preventDefault());
+$('files').addEventListener('drop', e => {
+  e.preventDefault();
+  const el = e.target.closest('.file');
+  if (el && drag?.file) moveFile(drag.file, files.findIndex(f => f.id === +el.dataset.file));
+});
+$('files').addEventListener('click', e => {
+  const { up, rm } = e.target.dataset;
+  if (up) moveFile(+up, files.findIndex(f => f.id === +up) - 1);
+  if (rm) removePages(new Set(pages.filter(p => p.file === +rm).map(p => p.id)));
+});
+
+// ---------- Grid events ----------
+$('grid').addEventListener('click', e => {
+  const act = e.target.dataset.act;
+  if (act === 'demo') { addSample(); addSample(); addSample(); return; }
+  const el = e.target.closest('.page');
+  if (!el) return;
+  const id = +el.dataset.id;
+  if (act === 'redact') openEditor(id);
+  else if (act === 'remove') removePages(new Set([id]));
+  else select(id, e);
+});
+$('grid').addEventListener('dblclick', e => {
+  const el = e.target.closest('.page');
+  if (el && !e.target.dataset.act) openEditor(+el.dataset.id);
+});
+$('grid').addEventListener('keydown', e => {
+  if (!e.target.classList.contains('page')) return;
+  const id = +e.target.dataset.id;
+  const focus = () => document.querySelector(`.page[data-id="${id}"]`).focus();
+  if (e.key === ' ') { e.preventDefault(); select(id, e); focus(); }
+  if (e.key === 'Enter') openEditor(id);
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (step && e.altKey) {
+    e.preventDefault();
+    const i = pages.findIndex(p => p.id === id);
+    if (!pages[i + step]) return;
+    snapshot();
+    [pages[i], pages[i + step]] = [pages[i + step], pages[i]];
+    render();
+    focus();
+  }
+});
+
+// ---------- Redaction ----------
+function openEditor(id) {
+  editing = pages.find(p => p.id === id);
+  pending = [];
+  $('edTitle').textContent = `Redact — ${fileOf(editing).name}, page ${editing.num}`;
+  drawEditor();
+  $('editor').showModal();
+}
+
+const hits = (w, b) => w.x < b.x + b.w && w.x + w.w > b.x && w.y - w.size < b.y + b.h && w.y + w.size * 0.25 > b.y;
+
+function drawEditor(draft) {
+  const boxes = draft ? [...pending, draft] : pending;
+  $('canvas').innerHTML = pageSVG(editing, boxes.map((b, i) =>
+    `<rect data-box="${i}" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="rgba(0,0,0,.55)" stroke="#e5484d" stroke-width="3" stroke-dasharray="8 5"/>`).join(''));
+  // Words marked for deletion are struck through in the text layer.
+  const rows = new Map();
+  editing.words.forEach(w => {
+    const doomed = pending.some(b => hits(w, b));
+    rows.set(w.y, [...(rows.get(w.y) || []), doomed ? `<s style="color:var(--danger)">${esc(w.t)}</s>` : esc(w.t)]);
+  });
+  $('text').innerHTML = [...rows.values()].map(r => r.join(' ')).join('\n');
+  $('apply').disabled = !pending.length;
+}
+
+function point(e) {
+  const r = $('canvas').firstElementChild.getBoundingClientRect();
+  const clamp = (v, max) => Math.max(0, Math.min(max, v));
+  return { x: clamp((e.clientX - r.left) / r.width * 600, 600), y: clamp((e.clientY - r.top) / r.height * 800, 800) };
+}
+
+let start = null, draft = null;
+const rectFrom = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+
+$('canvas').addEventListener('pointerdown', e => {
+  if (e.target.dataset.box !== undefined) { pending.splice(+e.target.dataset.box, 1); return drawEditor(); }
+  start = point(e);
+  $('canvas').setPointerCapture(e.pointerId);
+});
+$('canvas').addEventListener('pointermove', e => {
+  if (!start) return;
+  draft = rectFrom(start, point(e));
+  drawEditor(draft);
+});
+$('canvas').addEventListener('pointerup', () => {
+  if (draft && draft.w > 5 && draft.h > 5) pending.push(draft);
+  start = draft = null;
+  drawEditor();
+});
+
+$('apply').onclick = () => {
+  const n = editing.words.filter(w => pending.some(b => hits(w, b))).length;
+  $('confirmText').textContent = `${pending.length} box(es) will be burned into the page and ${n} word(s) deleted. This cannot be undone.`;
+  $('confirm').showModal();
+};
+$('no').onclick = () => $('confirm').close();
+$('yes').onclick = () => {
+  editing.words = editing.words.filter(w => !pending.some(b => hits(w, b)));
+  editing.boxes.push(...pending);
+  pending = [];
+  history = []; // Otherwise Undo would bring the redacted text back.
+  $('confirm').close();
+  drawEditor();
+  render();
+  toast('Redaction applied. Undo history cleared.');
+};
+$('edClose').onclick = () => $('editor').close();
+
+// ---------- Export preview ----------
+function openPreview(list, title, filename) {
+  const redacted = list.filter(p => p.boxes.length).length;
+  $('pvTitle').textContent = title;
+  $('pvInfo').textContent = `${filename} · ${list.length} page(s) · ${redacted} redacted`;
+  $('pvPages').innerHTML = list.map((p, i) => `<figure>${pageSVG(p)}<figcaption>${i + 1}</figcaption></figure>`).join('');
+  $('preview').showModal();
+}
+$('pvClose').onclick = () => $('preview').close();
+$('pvSave').onclick = () => { $('preview').close(); toast('PoC only: the full app would save the PDF to your device here.'); };
+
+$('export').onclick = () => openPreview(pages, 'Export merged PDF', 'merged.pdf');
+$('extract').onclick = () => openPreview(pages.filter(p => selected.has(p.id)), 'Extract pages', 'extracted.pdf');
+
+// ---------- Toolbar ----------
+$('add').onclick = addSample;
+$('undo').onclick = undo;
+$('all').onclick = () => { pages.forEach(p => selected.add(p.id)); render(); };
+$('none').onclick = () => { selected.clear(); render(); };
+$('del').onclick = () => removePages(new Set(selected));
+$('redact').onclick = () => openEditor([...selected][0]);
+$('range').addEventListener('change', e => {
+  const ids = parseRange(e.target.value);
+  if (!ids) return toast(`Use numbers from 1 to ${pages.length}, like 1-3, 5`);
+  selected = ids;
+  render();
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !document.querySelector('dialog[open]') && e.target.tagName !== 'INPUT') { e.preventDefault(); undo(); }
+});
+
+render();
+</script>
+</body>
+</html>

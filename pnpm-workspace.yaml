@@ -1,0 +1,2 @@
+allowBuilds:
+  tesseract.js: false # only prints a funding message
