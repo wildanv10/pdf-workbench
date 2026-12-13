@@ -6,8 +6,9 @@ Privacy-first PDF tool that runs entirely in the browser. Files are never upload
 - Preview a page with the eye icon or Space, with zoom (mouse wheel or buttons) and a hand tool
 - Each file gets one of 8 colors; none repeats with 8 files or fewer
 - Text recognition (OCR) for scanned pages in Markdown and text exports, English and Indonesian
-- File library: originals are kept in the browser (IndexedDB), so removed pages can be added back
-- Export as PDF, Markdown for AI, plain text, or PNG page images
+- File library: originals are kept in the browser (IndexedDB)
+- Removed pages panel: pick exactly which pages to add back
+- **Export PDF** button; its arrow opens the options: page range, Markdown for AI, plain text or PNG page images
 
 ```sh
 pnpm install

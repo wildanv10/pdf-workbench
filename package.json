@@ -12,9 +12,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/ind": "^1.0.0",
     "fflate": "^0.8.4",
+    "lucide": "^1.91.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "tesseract.js": "^7.0.0",

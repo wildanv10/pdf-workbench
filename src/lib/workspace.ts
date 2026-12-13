@@ -27,3 +27,11 @@ export function movePages(pages: PageRef[], moving: Set<string>, target: string,
 
 export const groupByDocs = (pages: PageRef[], order: string[]): PageRef[] =>
   order.flatMap((id) => pages.filter((p) => p.doc === id));
+
+/** Every stored page that is not on the workbench, in library order. */
+export function removedPages(pages: PageRef[], docs: { id: string; pageCount: number }[]): PageRef[] {
+  const present = new Set(pages.map(keyOf));
+  return docs.flatMap((d) =>
+    Array.from({ length: d.pageCount }, (_, index) => ({ doc: d.id, index })).filter((p) => !present.has(keyOf(p))),
+  );
+}

@@ -1,11 +1,15 @@
 import { zipSync } from 'fflate';
+import '@fontsource-variable/figtree';
+import '@fontsource-variable/jetbrains-mono';
+import { hydrateIcons, icon } from './icons';
 import './style.css';
+import { closeOnOutsideClick } from './dialogs';
 import { assignColors, PAGE_COLORS } from './lib/colors';
 import { buildPdf } from './lib/pdfExport';
 import { formatRange, parseRange } from './lib/range';
 import { estimateTokens, needsOcr, toMarkdown, toPlainText, type PageText } from './lib/text';
 import { keyOf, type PageRef, type StoredDoc } from './lib/types';
-import { groupByDocs, movePages, restorePages } from './lib/workspace';
+import { groupByDocs, movePages, removedPages, restorePages } from './lib/workspace';
 import { recognize, type OcrLanguage } from './ocr';
 import { openPdf, pageLines, renderPage, type Pdf } from './pdf';
 import * as store from './store';
@@ -26,7 +30,8 @@ let pages: PageRef[] = []; // what is on the workbench
 let history: PageRef[][] = [];
 const selected = new Set<string>();
 const pdfs = new Map<string, Pdf>();
-const expanded = new Set<string>();
+const picked = new Set<string>(); // chosen in the Removed pages panel
+let pickAnchor: string | null = null;
 let anchor: string | null = null;
 let colors = new Map<string, number>(); // file id -> color slot
 
@@ -118,26 +123,12 @@ function renderLibrary() {
     .map((d, i) => {
       const all = Array.from({ length: d.pageCount }, (_, index) => ({ doc: d.id, index }));
       const missing = all.filter((p) => !present.has(keyOf(p))).length;
-      const open = expanded.has(d.id);
-      const shelf = open
-        ? `<div class="shelf">${all
-            .map((p) => {
-              const out = !present.has(keyOf(p));
-              const label = out ? `Add page ${p.index + 1} back` : `Page ${p.index + 1}, on the workbench`;
-              return `<button data-shelf="${p.index}" class="${out ? 'out' : ''}" title="${label} (Space previews)" aria-label="${label}">${thumbImg(p)}${p.index + 1}</button>`;
-            })
-            .join('')}</div>`
-        : '';
       return `<div class="doc" style="--c:${colorOf(d.id)}" data-doc="${d.id}">
         <div class="doc-head" draggable="true">
           <div><b title="${esc(d.name)}">${esc(d.name)}</b><span>${d.pageCount - missing} of ${plural(d.pageCount, 'page')} in use</span></div>
-          <button data-do="up" title="Move file up" aria-label="Move file up" ${i ? '' : 'disabled'}>↑</button>
-          <button data-do="delete" title="Delete from library" aria-label="Delete from library">✕</button>
+          <button class="icon-btn" data-do="up" title="Move file up" aria-label="Move file up" ${i ? '' : 'disabled'}>${icon('up')}</button>
+          <button class="icon-btn" data-do="delete" title="Delete from library" aria-label="Delete from library">${icon('delete')}</button>
         </div>
-        <div class="doc-actions">
-          <button class="link" data-do="toggle" aria-expanded="${open}">${open ? 'Hide pages' : 'Show pages'}</button>
-          ${missing ? `<button class="link" data-do="restore">Add back ${plural(missing, 'page')}</button>` : ''}
-        </div>${shelf}
       </div>`;
     })
     .join('');
@@ -152,32 +143,82 @@ function renderGrid() {
           return `<div class="page" style="--c:${colorOf(p.doc)}" draggable="true" tabindex="0" role="option" data-key="${keyOf(p)}"
               aria-label="Position ${i + 1}, ${esc(d.name)} page ${p.index + 1}">
             <span class="tools">
-              <button data-do="preview" title="Preview (Space)" aria-label="Preview">👁</button>
-              <button data-do="remove" title="Remove from workbench" aria-label="Remove">✕</button>
+              <button data-do="preview" title="Preview (Space)" aria-label="Preview">${icon('eye')}</button>
+              <button data-do="remove" title="Remove from workbench" aria-label="Remove">${icon('close')}</button>
             </span>
             ${thumbImg(p)}
-            <div class="meta"><b>${i + 1}</b><span class="dot"></span><span class="name" title="${esc(d.name)}">${esc(d.name)} · p${p.index + 1}</span></div>
+            <div class="meta"><b>${i + 1}</b><span class="name" title="${esc(d.name)}">${esc(d.name)} · p${p.index + 1}</span></div>
           </div>`;
         })
         .join('')
-    : `<div class="empty">
-        <h2>${docs.length ? 'The workbench is empty' : 'Drop PDF files here'}</h2>
-        <p class="hint">${docs.length ? 'Your originals are still in the file library. Add pages back from there.' : 'Everything runs in your browser. No account, no upload, no tracking.'}</p>
-        <button class="primary" data-do="upload">Choose PDF files</button>
-        ${docs.length ? '' : `<div class="features">
-          <div><b>⧉ Merge</b><p>Combine several PDFs into one, in the order you choose.</p></div>
-          <div><b>⇄ Reorder</b><p>Drag pages into place, even across files.</p></div>
-          <div><b>⤓ Extract</b><p>Pick pages or type a range and save only those.</p></div>
-          <div><b>✦ Send to AI</b><p>Export as compact Markdown, text or page images.</p></div>
-        </div>`}
-      </div>`;
+    : emptyState();
+}
+
+const FEATURES = [
+  ['merge', 'Merge', 'Combine several PDFs into one, in the order you choose.'],
+  ['reorder', 'Reorder', 'Drag pages into place, even across files.'],
+  ['extract', 'Extract', 'Pick pages or type a range and save only those.'],
+  ['spark', 'Send to AI', 'Export as compact Markdown, text or page images.'],
+] as const;
+
+function emptyState() {
+  const cleared = docs.length > 0;
+  return `<div class="empty">
+    <div class="hero">
+    <p class="page-meta">PDF tools that run in your browser</p>
+    <h2 class="page-title">${cleared ? 'The workbench is empty' : 'Drop PDF files here'}</h2>
+    <p class="page-lead">${cleared ? 'Your originals are still saved. Pick the pages you want under Removed pages.' : 'No account, no upload, no tracking. Nothing leaves your device.'}</p>
+    <button class="primary" data-do="upload">${icon('upload')}Choose PDF files</button>
+    </div>
+    ${cleared ? '' : `<div class="features">${FEATURES.map(
+      ([name, title, text], i) => `<div><span class="mono">0${i + 1}</span><b>${icon(name)}${title}</b><p>${text}</p></div>`,
+    ).join('')}</div>`}
+  </div>`;
+}
+
+function renderRemoved() {
+  const removed = removedPages(pages, docs);
+  const keys = new Set(removed.map(keyOf));
+  for (const key of picked) if (!keys.has(key)) picked.delete(key);
+  $('removedCount').textContent = String(removed.length);
+  $('removed').classList.toggle('has-pages', removed.length > 0);
+  $('removedList').innerHTML = removed.length
+    ? docs
+        .map((d) => {
+          const mine = removed.filter((p) => p.doc === d.id);
+          if (!mine.length) return '';
+          return `<h3 title="${esc(d.name)}">${esc(d.name)}</h3>
+            <div class="ghosts">${mine
+              .map(
+                (p) => `<div class="ghost" style="--c:${colorOf(d.id)}" data-removed="${keyOf(p)}">
+                  <button class="ghost-pick" aria-pressed="false" aria-label="${esc(d.name)} page ${p.index + 1}">${thumbImg(p)}<span class="mono">p${p.index + 1}</span></button>
+                  <button class="ghost-preview" data-do="preview" title="Preview (Space)" aria-label="Preview page ${p.index + 1}">${icon('eye', 14)}</button>
+                </div>`,
+              )
+              .join('')}</div>`;
+        })
+        .join('')
+    : '<p class="hint">Pages you remove from the workbench show up here.</p>';
+  syncPicked();
+}
+
+function syncPicked() {
+  document.querySelectorAll<HTMLElement>('.ghost').forEach((el) => {
+    el.querySelector('.ghost-pick')!.setAttribute('aria-pressed', String(picked.has(el.dataset.removed!)));
+  });
+  button('restore').textContent = picked.size ? `Add back ${plural(picked.size, 'page')}` : 'Add back';
+  button('restore').disabled = button('pickNone').disabled = !picked.size;
+  button('pickAll').disabled = !document.querySelector('.ghost');
 }
 
 function render() {
   colors = assignColors(docs.map((d) => d.id), colors);
+  // A color only helps when there is another file to tell apart.
+  document.body.classList.toggle('many-files', docs.length > 1);
   lazy.disconnect();
   renderLibrary();
   renderGrid();
+  renderRemoved();
   document.querySelectorAll('img.thumb:not([src])').forEach((img) => lazy.observe(img));
   syncSelection();
 }
@@ -195,9 +236,9 @@ function syncSelection() {
     range.classList.remove('invalid');
   }
   range.disabled = !pages.length;
-  $('count').textContent = pages.length ? `${plural(pages.length, 'page')} · ${selected.size} selected` : '';
+  $('count').textContent = !pages.length ? '' : selected.size ? `${selected.size} of ${pages.length} selected` : plural(pages.length, 'page');
   button('extract').disabled = button('del').disabled = button('none').disabled = !selected.size;
-  button('all').disabled = button('export').disabled = !pages.length;
+  button('all').disabled = button('export').disabled = button('exportMore').disabled = !pages.length;
   button('undo').disabled = !history.length;
 }
 
@@ -236,7 +277,12 @@ async function addFiles(list: Iterable<File>) {
 
 async function deleteDocument(id: string) {
   const doc = docOf(id);
-  if (!confirm(`Delete "${doc.name}" from the library? To use it again you would have to upload it.`)) return;
+  const sure = await confirmDialog(
+    'Delete from library?',
+    `"${doc.name}" will be removed from this browser. To use it again you would have to upload it.`,
+    'Delete file',
+  );
+  if (!sure) return;
   await pdfs.get(id)?.loadingTask.destroy();
   pdfs.delete(id);
   docs = docs.filter((d) => d.id !== id);
@@ -250,6 +296,19 @@ async function deleteDocument(id: string) {
   await store.deleteDoc(id).catch(storageFailed);
   refresh();
 }
+
+/** Our own dialog instead of the browser's confirm() popup. */
+function confirmDialog(title: string, message: string, action: string): Promise<boolean> {
+  const box = dialog('confirm');
+  $('cfTitle').textContent = title;
+  $('cfText').textContent = message;
+  $('cfYes').textContent = action;
+  box.returnValue = ''; // Esc leaves it untouched, which must mean "no"
+  box.showModal();
+  return new Promise((resolve) => box.addEventListener('close', () => resolve(box.returnValue === 'yes'), { once: true }));
+}
+$('cfNo').onclick = () => dialog('confirm').close();
+$('cfYes').onclick = () => dialog('confirm').close('yes');
 
 function moveDocument(id: string, to: number) {
   const from = docs.findIndex((d) => d.id === id);
@@ -269,27 +328,20 @@ $('files').addEventListener('click', (event) => {
   const target = (event.target as Element).closest<HTMLButtonElement>('button');
   const id = target?.closest<HTMLElement>('.doc')?.dataset.doc;
   if (!target || !id) return;
-  const doc = docOf(id);
-  const all = Array.from({ length: doc.pageCount }, (_, i) => i);
   const action = target.dataset.do;
-  if (action === 'up') moveDocument(id, docs.indexOf(doc) - 1);
+  if (action === 'up') moveDocument(id, docs.findIndex((d) => d.id === id) - 1);
   if (action === 'delete') deleteDocument(id);
-  if (action === 'restore') commit(restorePages(pages, id, all));
-  if (action === 'toggle') {
-    expanded.has(id) ? expanded.delete(id) : expanded.add(id);
-    render();
-  }
-  if (target.dataset.shelf !== undefined) {
-    const index = Number(target.dataset.shelf);
-    if (target.classList.contains('out')) commit(restorePages(pages, id, [index]));
-    else openPreview(all.map((i) => ({ doc: id, index: i })), index);
-  }
 });
 
 $('forget').onclick = async () => {
-  if (!confirm('Delete every stored file and clear the workbench?')) return;
+  const sure = await confirmDialog(
+    'Delete all stored files?',
+    'Every file in the library is removed from this browser and the workbench is cleared. This cannot be undone.',
+    'Delete all',
+  );
+  if (!sure) return;
   await Promise.all([...pdfs.values()].map((pdf) => pdf.loadingTask.destroy()));
-  [pdfs, thumbs, queued, selected, expanded].forEach((c) => c.clear());
+  [pdfs, thumbs, queued, selected, picked].forEach((c) => c.clear());
   docs = [];
   pages = [];
   history = [];
@@ -311,7 +363,8 @@ function select(key: string, shift: boolean) {
 }
 const remove = (keys: Set<string>) => {
   commit(pages.filter((p) => !keys.has(keyOf(p))));
-  toast(`Removed ${plural(keys.size, 'page')}. Originals are still in the library.`);
+  if (panelPreference() === null) setPanel(true, true); // show where they went, the first time
+  toast(`Removed ${plural(keys.size, 'page')}. Add them back from Removed pages.`);
 };
 
 input('range').addEventListener('input', () => {
@@ -335,6 +388,65 @@ $('none').onclick = () => {
 };
 $('del').onclick = () => remove(new Set(selected));
 $('undo').onclick = undo;
+
+// ---------- Removed pages panel ----------
+function panelPreference(): string | null {
+  try {
+    return localStorage.getItem('removed-panel');
+  } catch {
+    return null;
+  }
+}
+function setPanel(open: boolean, remember = false) {
+  if (remember)
+    try {
+      localStorage.setItem('removed-panel', open ? 'open' : 'closed');
+    } catch {
+      // Storage is blocked: the choice just lasts until reload.
+    }
+  $('removed').classList.toggle('open', open);
+  $('removedToggle').setAttribute('aria-expanded', String(open));
+  $('removedBody').hidden = !open;
+}
+$('removedToggle').onclick = () => setPanel(!$('removed').classList.contains('open'), true);
+setPanel(panelPreference() === 'open');
+
+function previewRemoved(key: string) {
+  const list = removedPages(pages, docs);
+  openPreview(list, list.findIndex((p) => keyOf(p) === key));
+}
+
+$('removedList').addEventListener('click', (event) => {
+  const target = event.target as Element;
+  const key = target.closest<HTMLElement>('.ghost')?.dataset.removed;
+  if (!key) return;
+  if (target.closest('[data-do="preview"]')) return previewRemoved(key);
+  const keys = removedPages(pages, docs).map(keyOf);
+  const from = keys.indexOf(pickAnchor ?? '');
+  const to = keys.indexOf(key);
+  if (event.shiftKey && from >= 0) keys.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((k) => picked.add(k));
+  else {
+    picked.has(key) ? picked.delete(key) : picked.add(key);
+    pickAnchor = key;
+  }
+  syncPicked();
+});
+$('pickAll').onclick = () => {
+  removedPages(pages, docs).forEach((p) => picked.add(keyOf(p)));
+  syncPicked();
+};
+$('pickNone').onclick = () => {
+  picked.clear();
+  syncPicked();
+};
+$('restore').onclick = () => {
+  const chosen = removedPages(pages, docs).filter((p) => picked.has(keyOf(p)));
+  let next = pages;
+  for (const d of docs) next = restorePages(next, d.id, chosen.filter((p) => p.doc === d.id).map((p) => p.index));
+  picked.clear();
+  commit(next);
+  toast(`Added back ${plural(chosen.length, 'page')}.`);
+};
 
 // ---------- Grid ----------
 const pageElement = (key: string) => document.querySelector<HTMLElement>(`.page[data-key="${key}"]`);
@@ -382,11 +494,10 @@ document.addEventListener('keydown', (event) => {
     return undo();
   }
   if (event.key !== ' ') return;
-  const shelf = el.closest<HTMLElement>('[data-shelf]');
-  if (shelf) {
+  const ghost = el.closest<HTMLElement>('.ghost');
+  if (ghost) {
     event.preventDefault();
-    const doc = docOf(shelf.closest<HTMLElement>('.doc')!.dataset.doc!);
-    return openPreview(Array.from({ length: doc.pageCount }, (_, index) => ({ doc: doc.id, index })), Number(shelf.dataset.shelf));
+    return previewRemoved(ghost.dataset.removed!);
   }
   // Leave Space alone where it already means something (buttons, text fields).
   if (el.closest('button, input')) return;
@@ -543,15 +654,22 @@ async function describeExport() {
   }
 }
 
-function openExport(scope: 'all' | 'selected') {
+function openExport(scope: 'all' | 'selected', format?: string) {
+  if (format) document.querySelector<HTMLInputElement>(`input[name="format"][value="${format}"]`)!.checked = true;
   $('nAll').textContent = `(${pages.length})`;
   $('nSel').textContent = `(${selected.size})`;
   const radios = document.querySelectorAll<HTMLInputElement>('input[name="scope"]');
   radios.forEach((r) => (r.checked = r.value === scope));
   radios[1].disabled = !selected.size;
-  input('filename').value = scope === 'selected' ? 'extracted' : pdfs.size === 1 ? docs[0].name.replace(/\.pdf$/i, '') : 'merged';
+  input('filename').value = scope === 'selected' ? 'extracted' : workbenchName();
   dialog('exporter').showModal();
   describeExport();
+}
+
+/** The file's own name when the workbench holds just one file. */
+function workbenchName() {
+  const used = new Set(pages.map((p) => p.doc));
+  return used.size === 1 ? docOf(pages[0].doc).name.replace(/\.pdf$/i, '') : 'merged';
 }
 
 function download(data: BlobPart, type: string, name: string) {
@@ -606,9 +724,40 @@ $('copy').onclick = async () => {
 };
 dialog('exporter').addEventListener('change', (e) => (e.target as HTMLElement).id !== 'filename' && describeExport());
 dialog('exporter').addEventListener('close', () => described++); // stops recognition
-$('exClose').onclick = () => dialog('exporter').close();
-$('export').onclick = () => openExport('all');
+$('exClose').onclick = $('exX').onclick = () => dialog('exporter').close();
+closeOnOutsideClick(dialog('exporter'));
+
+// The main button saves the PDF straight away; the arrow opens the export popup.
+$('export').onclick = async () => {
+  button('export').disabled = true;
+  const name = workbenchName();
+  try {
+    download(await buildPdf(pages, (id) => docOf(id).bytes), 'application/pdf', `${name}.pdf`);
+    toast(`Saved ${name}.pdf. Bookmarks, form fields and signatures are not carried over.`);
+  } catch (error) {
+    console.warn(error);
+    toast(`Export failed: ${(error as Error).message}`);
+  }
+  syncSelection();
+};
+
+$('exportMore').onclick = () => openExport('all');
 $('extract').onclick = () => openExport('selected');
+
+// ---------- Theme ----------
+const root = document.documentElement;
+const showTheme = () => $('theme').setAttribute('aria-pressed', String(root.dataset.theme === 'dark'));
+$('theme').onclick = () => {
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem('theme', root.dataset.theme);
+  } catch {
+    // Storage is blocked: the choice just lasts until reload.
+  }
+  showTheme();
+};
+showTheme();
+hydrateIcons();
 
 // ---------- Start: bring back what was stored ----------
 async function start() {

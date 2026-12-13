@@ -1,4 +1,5 @@
 // The page preview popup: paging, zoom and hand tool.
+import { closeOnOutsideClick } from './dialogs';
 import type { PageRef } from './lib/types';
 
 interface Source {
@@ -162,7 +163,7 @@ export function createViewer(source: Source) {
     e.preventDefault();
     action();
   });
-  dialog.addEventListener('click', (e) => e.target === dialog && dialog.close());
+  closeOnOutsideClick(dialog);
   dialog.addEventListener('close', () => {
     request++;
     if (list[at]) source.closed(list[at]);
