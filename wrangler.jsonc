@@ -8,5 +8,5 @@
     "directory": "./dist"
   },
   // Attached on deploy; the itsbeta.dev zone must be in the same Cloudflare account.
-  "routes": [{ "pattern": "pdfworkbench.itsbeta.dev", "custom_domain": true }]
+  "routes": [{ "pattern": "pdf-workbench.itsbeta.dev", "custom_domain": true }]
 }

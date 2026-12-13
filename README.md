@@ -21,7 +21,7 @@ The build is a static site; serve `dist/` over HTTP (opening `index.html` from d
 
 ## Deploy to Cloudflare
 
-Served from Cloudflare Workers static assets at `pdfworkbench.itsbeta.dev` (same setup as the other
+Served from Cloudflare Workers static assets at `pdf-workbench.itsbeta.dev` (same setup as the other
 itsbeta tools). `wrangler.jsonc` uploads `dist/` and attaches the custom domain; `public/_headers` sets
 the security and caching headers. The `itsbeta.dev` zone must be in the same Cloudflare account.
 
