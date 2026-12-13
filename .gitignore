@@ -4,3 +4,4 @@ public/pdfjs
 public/tesseract
 *.log
 .DS_Store
+.wrangler

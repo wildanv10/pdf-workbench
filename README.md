@@ -19,6 +19,30 @@ pnpm build    # static site in dist/
 
 The build is a static site; serve `dist/` over HTTP (opening `index.html` from disk will not work).
 
+## Deploy to Cloudflare
+
+Served from Cloudflare Workers static assets at `pdfworkbench.itsbeta.dev` (same setup as the other
+itsbeta tools). `wrangler.jsonc` uploads `dist/` and attaches the custom domain; `public/_headers` sets
+the security and caching headers. The `itsbeta.dev` zone must be in the same Cloudflare account.
+
+From this machine:
+
+```sh
+pnpm build
+npx wrangler login    # once
+npx wrangler deploy
+```
+
+Or connect the GitHub repository under **Workers & Pages → Create → Import a repository**:
+
+| Setting | Value |
+| --- | --- |
+| Project name | `pdf-workbench` (must match `wrangler.jsonc`) |
+| Production branch | `main` |
+| Build command | `pnpm build` |
+| Deploy command | `npx wrangler deploy` |
+| Build variables | `PNPM_VERSION=12.16.1` (`.node-version` sets Node) |
+
 ## Limits
 
 - Password-protected and encrypted PDFs are rejected.
