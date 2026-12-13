@@ -1,2 +1,7 @@
+# The single package is this folder. Cloudflare's build image installs with pnpm 9,
+# which rejects this file without a packages list.
+packages:
+  - '.'
+
 allowBuilds:
   tesseract.js: false # only prints a funding message

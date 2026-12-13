@@ -41,7 +41,7 @@ Or connect the GitHub repository under **Workers & Pages → Create → Import a
 | Production branch | `main` |
 | Build command | `pnpm build` |
 | Deploy command | `npx wrangler deploy` |
-| Build variables | `PNPM_VERSION=12.16.1` (`.node-version` sets Node) |
+| Build variables | none needed; `.node-version` sets Node |
 
 ## Limits
 
